@@ -143,8 +143,36 @@ public final class KernelRuntime {
 			return ledger == null ? Long.MAX_VALUE : ledger.maxBytes();
 		}
 
+		/** Grow an active owner for optional capacity without reclaiming memory or using result overflow. */
+		@InternalUseOnly
+		public boolean tryGrowIfAvailable(long bytes) {
+			if (bytes < 0L) {
+				throw new IllegalArgumentException("allocation size must not be negative");
+			}
+			if (closed || ledger == null) {
+				return !closed;
+			}
+			if (reservation == null || !reservation.tryGrowIfAvailable(bytes)) {
+				return false;
+			}
+			if (observeUsage) {
+				peakBytes = Math.max(peakBytes, reservation.bytes());
+			}
+			return true;
+		}
+
 		@Override
 		public boolean tryReserve(long bytes) {
+			return tryReserve(bytes, false);
+		}
+
+		/** Admits a cache entry without reclaiming other operators or spending completed-result overflow. */
+		@InternalUseOnly
+		public boolean tryReserveIfAvailable(long bytes) {
+			return tryReserve(bytes, true);
+		}
+
+		private boolean tryReserve(long bytes, boolean onlyAvailable) {
 			if (bytes < 0L) {
 				throw new IllegalArgumentException("allocation size must not be negative");
 			}
@@ -162,10 +190,11 @@ public final class KernelRuntime {
 			}
 			boolean admitted;
 			if (reservation == null) {
-				reservation = completedResult ? ledger.reserveCompletedResult(bytes) : ledger.reserve(bytes, null);
+				reservation = onlyAvailable ? ledger.reserveIfAvailable(bytes)
+						: completedResult ? ledger.reserveCompletedResult(bytes) : ledger.reserve(bytes, null);
 				admitted = reservation != null;
 			} else {
-				admitted = reservation.tryGrow(bytes);
+				admitted = onlyAvailable ? reservation.tryGrowIfAvailable(bytes) : reservation.tryGrow(bytes);
 			}
 			if (admitted) {
 				if (observeUsage) {

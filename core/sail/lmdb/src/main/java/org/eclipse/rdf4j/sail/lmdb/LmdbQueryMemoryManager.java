@@ -206,11 +206,21 @@ public final class LmdbQueryMemoryManager {
 		private boolean closed;
 
 		public Reservation reserve(long bytes, Reclaimable reclaimable) {
+			return reserve(bytes, reclaimable, false);
+		}
+
+		/** Claims regular query memory for optional work, without reclaiming another operator's state. */
+		@InternalUseOnly
+		public Reservation reserveIfAvailable(long bytes) {
+			return reserve(bytes, null, true);
+		}
+
+		private Reservation reserve(long bytes, Reclaimable reclaimable, boolean onlyAvailable) {
 			if (bytes < 0L) {
 				throw new IllegalArgumentException("Reservation size must not be negative");
 			}
 			synchronized (LmdbQueryMemoryManager.this) {
-				if (closed || !makeRoom(this, bytes, null)) {
+				if (closed || !(onlyAvailable ? fits(this, bytes) : makeRoom(this, bytes, null))) {
 					return null;
 				}
 				Reservation reservation = new Reservation(this, bytes, reclaimable);
@@ -256,6 +266,14 @@ public final class LmdbQueryMemoryManager {
 		public long regularRemainingBytes() {
 			synchronized (LmdbQueryMemoryManager.this) {
 				return perQueryMaxBytes - regularUsedBytes();
+			}
+		}
+
+		/** Free regular bytes across both limits, for sizing an arena before attempting admission. */
+		long availableRegularBytes() {
+			synchronized (LmdbQueryMemoryManager.this) {
+				return Math.min(perQueryMaxBytes - regularUsedBytes(),
+						maxBytes - LmdbQueryMemoryManager.this.usedBytes);
 			}
 		}
 
@@ -308,11 +326,22 @@ public final class LmdbQueryMemoryManager {
 		}
 
 		public boolean tryGrow(long additionalBytes) {
+			return tryGrow(additionalBytes, false);
+		}
+
+		/** Optional capacity must fit in regular memory without reclaiming another owner's state. */
+		@InternalUseOnly
+		public boolean tryGrowIfAvailable(long additionalBytes) {
+			return tryGrow(additionalBytes, true);
+		}
+
+		private boolean tryGrow(long additionalBytes, boolean onlyAvailable) {
 			if (additionalBytes < 0L) {
 				throw new IllegalArgumentException("Growth size must not be negative");
 			}
 			synchronized (LmdbQueryMemoryManager.this) {
-				if (closed || owner.closed) {
+				if (closed || owner.closed
+						|| (onlyAvailable && (overflowBytes != 0L || !fits(owner, additionalBytes)))) {
 					return false;
 				}
 				if (completedResult) {
