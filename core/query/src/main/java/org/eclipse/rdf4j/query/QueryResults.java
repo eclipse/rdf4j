@@ -50,6 +50,7 @@ import org.eclipse.rdf4j.query.impl.BackgroundGraphResult;
 import org.eclipse.rdf4j.query.impl.IteratingGraphQueryResult;
 import org.eclipse.rdf4j.query.impl.IteratingTupleQueryResult;
 import org.eclipse.rdf4j.query.impl.QueueCursor;
+import org.eclipse.rdf4j.query.impl.Utf8BindingSet;
 import org.eclipse.rdf4j.rio.RDFFormat;
 import org.eclipse.rdf4j.rio.RDFHandler;
 import org.eclipse.rdf4j.rio.RDFHandlerException;
@@ -295,11 +296,16 @@ public class QueryResults extends Iterations {
 
 		try (tqr) {
 			handler.startQueryResult(tqr.getBindingNames());
+			Utf8BindingSet.enable(tqr, handler);
 
 			while (tqr.hasNext()) {
 				BindingSet bindingSet = tqr.next();
 				handler.handleSolution(bindingSet);
 			}
+		}
+		// IterationWrapper.hasNext() can return false on interruption even when rows remain.
+		if (Thread.currentThread().isInterrupted()) {
+			throw new QueryInterruptedException();
 		}
 		handler.endQueryResult();
 	}
